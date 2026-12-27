@@ -1,0 +1,6 @@
+ONE TRADE       risk max 0.5% of the fund
+ONE STRATEGY    max 25% of the money
+ONE BAD DAY     down 2%: no new trades until tomorrow
+DOWN 10%        every position cut in half
+DOWN 15%        everything closes. you restart it by hand
+SILENCE         no signal from the bot for 10 min: cancel all orders
