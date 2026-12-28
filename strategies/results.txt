@@ -1,0 +1,3 @@
+index_deletion: NOT RUN: missing data/events_index.csv
+tax_loss: NOT RUN: missing data/events_taxloss.csv
+odd_lot: NOT RUN: missing data/events_oddlot.csv
