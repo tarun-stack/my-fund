@@ -2,7 +2,8 @@
 # Prices are NOT in this repo yet. Without them every strategy reports NOT RUN.
 #
 #   data/prices.csv         date,ticker,close          (adjusted closes, incl. SPY)
-#   data/events_index.csv   effective_date,ticker      (index deletions)
+#   data/events_index.csv   effective_date,ticker,announce_date,hedge,small_cap,source
+#                           (index deletions; effective = prior to that open)
 #   data/events_taxloss.csv rank_date,entry_date,ticker
 #   data/events_oddlot.csv  entry_date,exit_date,ticker,entry_price,range_low,payout_price
 import os
@@ -18,25 +19,38 @@ FEES = 0.0001
 HALF_SPREAD = 0.0005
 SLIPPAGE = 0.0005
 BORROW_ANNUAL = 0.01         # on the short SPY leg
+SMALL_HALF_SPREAD = 0.005    # small-cap index deletions
+SMALL_SLIPPAGE = 0.005
 ODDLOT_HALF_SPREAD = 0.01    # small-cap
 ODDLOT_SLIPPAGE = 0.005
 ODDLOT_TENDER_FEE = 38.0     # broker voluntary-corporate-action fee, dollars
 
 
-def hedged_trade(px, ticker, after, hold):
-    """Long `ticker` / short SPY. Enter at the first close strictly after `after`."""
-    pair = px[[ticker, "SPY"]].dropna()
-    later = pair.index[pair.index > after]
+def hedged_trade(px, ticker, after, hold, hedge="SPY",
+                 half_spread=HALF_SPREAD, slippage=SLIPPAGE):
+    """Long `ticker` / short `hedge`. Enter at the first close strictly after `after`.
+
+    Returns None (the caller counts it as skipped) if the ticker is missing, the
+    hold is not finished yet, or any close in the window is missing. The entry
+    date is set by the hedge's calendar, so a data gap never shifts it.
+    """
+    if ticker not in px or hedge not in px:
+        return None
+    calendar = px[hedge].dropna().index
+    later = calendar[calendar > after]
     if len(later) <= hold:
         return None  # not enough data yet: no partial trades
-    window = pair.loc[later[: hold + 1]]
+    window = px.loc[later[: hold + 1], [ticker, hedge]]
+    if window.isna().any().any():
+        return None
     leg = MAX_TRADE / 2
-    per_side = FEES + HALF_SPREAD + SLIPPAGE
+    per_side = FEES + half_spread + slippage
+    hedge_side = FEES + HALF_SPREAD + SLIPPAGE          # the hedge is a liquid ETF
     long_r = window[ticker] / window[ticker].iloc[0]
-    spy_r = window["SPY"] / window["SPY"].iloc[0]
-    pnl = leg * (long_r - spy_r)                        # cumulative, marked daily
-    pnl -= leg * per_side * 2                           # entry, both legs
-    pnl.iloc[-1] -= leg * per_side * (long_r.iloc[-1] + spy_r.iloc[-1])  # exit
+    hedge_r = window[hedge] / window[hedge].iloc[0]
+    pnl = leg * (long_r - hedge_r)                      # cumulative, marked daily
+    pnl -= leg * (per_side + hedge_side)                # entry, both legs
+    pnl.iloc[-1] -= leg * (per_side * long_r.iloc[-1] + hedge_side * hedge_r.iloc[-1])
     pnl -= leg * BORROW_ANNUAL / 252 * pd.Series(range(hold + 1), index=pnl.index)
     daily = pnl.diff()
     daily.iloc[0] = pnl.iloc[0]
@@ -44,9 +58,23 @@ def hedged_trade(px, ticker, after, hold):
 
 
 def index_deletion(px, ev):
-    # "after" = day before effective date, so entry is the effective-day close
-    return [hedged_trade(px, r.ticker, r.effective_date - pd.Timedelta(days=1), 20)
-            for r in ev.itertuples()]
+    """Buy at the last close BEFORE the effective date: when index funds must sell."""
+    out = []
+    for r in ev.itertuples():
+        calendar = px[r.hedge].dropna().index
+        before = calendar[calendar < r.effective_date]
+        if len(before) == 0 or (r.effective_date - before[-1]).days > 5:
+            out.append(None)  # price file does not cover the forced-trade close
+            continue
+        entry = before[-1]
+        if not r.announce_date < entry:
+            raise ValueError(f"lookahead: {r.ticker} not announced before entry")
+        small = bool(r.small_cap)
+        out.append(hedged_trade(
+            px, r.ticker, entry - pd.Timedelta(days=1), 20, hedge=r.hedge,
+            half_spread=SMALL_HALF_SPREAD if small else HALF_SPREAD,
+            slippage=SMALL_SLIPPAGE if small else SLIPPAGE))
+    return out
 
 
 def tax_loss(px, ev):
@@ -73,7 +101,7 @@ def odd_lot(px, ev):
 
 
 STRATEGIES = {
-    "index_deletion": (index_deletion, "data/events_index.csv", ["effective_date"]),
+    "index_deletion": (index_deletion, "data/events_index.csv", ["effective_date", "announce_date"]),
     "tax_loss": (tax_loss, "data/events_taxloss.csv", ["rank_date", "entry_date"]),
     "odd_lot": (odd_lot, "data/events_oddlot.csv", ["entry_date", "exit_date"]),
 }
@@ -96,12 +124,14 @@ def run(root="."):
             continue
         ev = pd.read_csv(path, parse_dates=dates)
         trades = [t for t in fn(px, ev) if t is not None]
+        skipped = len(ev) - len(trades)
         if not trades:
             status[name] = f"NOT RUN: 0 completed trades from {len(ev)} events"
             continue
         # concurrent trades add up; each is capped at MAX_TRADE on its own
         cols[name] = pd.concat(trades, axis=1).sum(axis=1).sort_index()
-        status[name] = f"RAN: {len(trades)} trades, total return {cols[name].sum():.4%}"
+        status[name] = (f"RAN: {len(trades)} trades, {skipped} events skipped, "
+                        f"total return {cols[name].sum():.4%}")
     returns = pd.DataFrame(cols).fillna(0.0)
     returns.index.name = "date"
     return returns, status
