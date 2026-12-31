@@ -1,0 +1,2 @@
+entry_date,exit_date,ticker,entry_price,range_low,payout_price,entry_source,payout_source,note
+2026-12-28,2026-12-30,SEER,1.95,2.05,2.05,https://ktiv.marketminute.com/quote/NQ:SEER/historical,https://www.sec.gov/Archives/edgar/data/0001726445/000119312526515217/d710877dex99a5c.htm,"search summaries only, not opened; entry is last price stamped Dec 28 (a second report has 1.94 intraday: https://www.defenseworld.net/2026/12/28/seer-inc-nasdaqseer-stock-short-interest-climbs-138-2.html); payout is PRELIMINARY; exit_date is the results date, not the cash date"

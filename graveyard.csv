@@ -1,1 +1,2 @@
 date,idea,who_was_on_other_side,why_forced_or_slow,rule_tested,what_proved_it_wrong,killed_by
+2026-12-31,"odd_lot SEER Dutch tender, expiry 2026-12-29 (this deal only)","Seer (issuer), taking odd lots before proration",odd-lot priority is unusable by large funds,buy <=99 shares below $2.05 and tender all; disproved if net payout <= cost or offer cut/withdrawn,preliminary payout $2.05; 99 shares at 1.95 = -$31.02 after assumed costs and $38 fee (+$6.98 without fee); no in-range price covered costs; inputs are unverified search summaries,Short Seller
