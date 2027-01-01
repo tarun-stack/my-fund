@@ -6,6 +6,8 @@
 #                           (index deletions; effective = prior to that open)
 #   data/events_taxloss.csv rank_date,entry_date,ticker
 #   data/events_oddlot.csv  entry_date,exit_date,ticker,entry_price,range_low,payout_price
+#   data/events_rsplit.csv  announce_date,entry_date,exit_date,ticker,pre_price,post_price,
+#                           shares_received   (shares actually delivered for 1 share held)
 import os
 import sys
 
@@ -24,6 +26,12 @@ SMALL_SLIPPAGE = 0.005
 ODDLOT_HALF_SPREAD = 0.01    # small-cap
 ODDLOT_SLIPPAGE = 0.005
 ODDLOT_TENDER_FEE = 38.0     # broker voluntary-corporate-action fee, dollars
+# Round-up reverse splits: microcaps. Assumed, not measured.
+RSPLIT_HALF_SPREAD = 0.02
+RSPLIT_SLIPPAGE = 0.01
+RSPLIT_ORDER_FEE = 1.0       # dollars per order; assumes no broker reorganization fee
+# Events already in graveyard.csv; never re-counted.
+DEAD_ODDLOT = {"SEER"}
 
 
 def hedged_trade(px, ticker, after, hold, hedge="SPY",
@@ -89,7 +97,7 @@ def tax_loss(px, ev):
 def odd_lot(px, ev):
     out = []
     for r in ev.itertuples():
-        if not r.entry_price < r.range_low:
+        if r.ticker in DEAD_ODDLOT or not r.entry_price < r.range_low:
             continue
         fill = r.entry_price * (1 + ODDLOT_HALF_SPREAD + ODDLOT_SLIPPAGE + FEES)
         shares = min(99, int((MAX_TRADE - ODDLOT_TENDER_FEE) // fill))
@@ -99,11 +107,29 @@ def odd_lot(px, ev):
         out.append(pd.Series({r.exit_date: pnl / CAPITAL}))
     return out
 
+def rsplit_roundup(px, ev):
+    """Buy 1 share before a round-up reverse split, sell what is delivered."""
+    out = []
+    for r in ev.itertuples():
+        if not r.announce_date < r.entry_date < r.exit_date:
+            raise ValueError(f"lookahead or bad dates: {r.ticker}")
+        if pd.isna(r.post_price) or pd.isna(r.shares_received):
+            continue  # not finished yet: no result
+        slip = RSPLIT_HALF_SPREAD + RSPLIT_SLIPPAGE + FEES
+        cost = r.pre_price * (1 + slip) + RSPLIT_ORDER_FEE
+        if cost > MAX_TRADE:
+            continue
+        proceeds = r.shares_received * r.post_price * (1 - slip) - RSPLIT_ORDER_FEE
+        out.append(pd.Series({r.exit_date: (proceeds - cost) / CAPITAL}))
+    return out
+
 
 STRATEGIES = {
     "index_deletion": (index_deletion, "data/events_index.csv", ["effective_date", "announce_date"]),
     "tax_loss": (tax_loss, "data/events_taxloss.csv", ["rank_date", "entry_date"]),
     "odd_lot": (odd_lot, "data/events_oddlot.csv", ["entry_date", "exit_date"]),
+    "rsplit_roundup": (rsplit_roundup, "data/events_rsplit.csv",
+                       ["announce_date", "entry_date", "exit_date"]),
 }
 
 
@@ -119,7 +145,7 @@ def run(root="."):
         if not os.path.exists(path):
             status[name] = f"NOT RUN: missing {os.path.relpath(path, root)}"
             continue
-        if px is None and name != "odd_lot":
+        if px is None and name not in ("odd_lot", "rsplit_roundup"):
             status[name] = "NOT RUN: missing data/prices.csv"
             continue
         ev = pd.read_csv(path, parse_dates=dates)
