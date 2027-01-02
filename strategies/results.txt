@@ -1,4 +1,4 @@
-index_deletion: NOT RUN: missing data/prices.csv
+index_deletion: RAN: 28 trades, 13 events skipped, total return -0.1170%; per trade on notional: mean -0.84%, median -0.13%, win rate 46%, t -0.69
 tax_loss: NOT RUN: missing data/events_taxloss.csv
 odd_lot: NOT RUN: 0 completed trades from 1 events
 rsplit_roundup: NOT RUN: missing data/events_rsplit.csv

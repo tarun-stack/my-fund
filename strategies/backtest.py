@@ -1,5 +1,5 @@
 # Quant: event-study backtests for the three ideas of 2026-12-28.
-# Prices are NOT in this repo yet. Without them every strategy reports NOT RUN.
+# data/prices.csv is written by strategies/fetch_prices.py (index-deletion tickers).
 #
 #   data/prices.csv         date,ticker,close          (adjusted closes, incl. SPY)
 #   data/events_index.csv   effective_date,ticker,announce_date,hedge,small_cap,source
@@ -158,6 +158,11 @@ def run(root="."):
         cols[name] = pd.concat(trades, axis=1).sum(axis=1).sort_index()
         status[name] = (f"RAN: {len(trades)} trades, {skipped} events skipped, "
                         f"total return {cols[name].sum():.4%}")
+        per = pd.Series([t.sum() * CAPITAL / MAX_TRADE for t in trades])
+        if len(per) > 1:
+            status[name] += (f"; per trade on notional: mean {per.mean():.2%}, "
+                             f"median {per.median():.2%}, win rate {(per > 0).mean():.0%}, "
+                             f"t {per.mean() / per.std() * len(per) ** 0.5:.2f}")
     returns = pd.DataFrame(cols).fillna(0.0)
     returns.index.name = "date"
     return returns, status
